@@ -1890,19 +1890,19 @@ export default class LocalFontLoaderPlugin extends Plugin {
 
             // Create the source directory on first run instead of failing to list it. The entire
             // chain is created, because a configured source path can be several levels deep.
-            await this._ensureFolder(this.settings.fontSourceDir);
+            const settings = this.settings;
+            const sourceDir = settings.fontSourceDir;
+            await this._ensureFolder(sourceDir);
 
             // Get all subfolders in font directory
-            const dirList = await this.app.vault.adapter.list(this.settings.fontSourceDir);
+            const dirList = await this.app.vault.adapter.list(sourceDir);
 
             const fontDirs = dirList.folders;
 
             // Capture the old list so entries whose source file is missing can be merged back after scanning
-            const previousFonts = this.settings.availableFonts;
-
-            // Reset data
-            this.settings.availableFonts = [];
-            this.settings.fontFamilies = [];
+            const previousFonts = settings.availableFonts;
+            // 扫描完成后一起替换两份索引。Stage both indexes until the scan completes.
+            const families: FontFamily[] = [];
 
             // Use a Map for deduplication
             const fontMap = new Map<string, FontInfo>(); // key: font.name, value: fontInfo
@@ -2033,11 +2033,12 @@ export default class LocalFontLoaderPlugin extends Plugin {
 
                     // Add family info
                     if (family.hasRegular || family.hasItalic || family.hasBold || family.hasBoldItalic) {
-                        this.settings.fontFamilies.push(family);
+                        families.push(family);
                     }
 
                 } catch (error) {
                     this._logError(`[Local Font Loader] Failed to process font family: ${fontDir}`, error);
+                    return;
                 }
             }
 
@@ -2054,8 +2055,10 @@ export default class LocalFontLoaderPlugin extends Plugin {
                 }
             }
 
-            // Convert the Map to an array
-            this.settings.availableFonts = Array.from(fontMap.values());
+            // 丢弃过期扫描。Discard results after a reload or source change.
+            if (this.settings !== settings || settings.fontSourceDir !== sourceDir) return;
+            settings.availableFonts = Array.from(fontMap.values());
+            settings.fontFamilies = families;
 
             // 启动扫描不覆盖尚未同步到本机的设置；Only explicit scans may create fresh settings.
             if (persist || this._settingsFilePresent) await this.saveSettings();

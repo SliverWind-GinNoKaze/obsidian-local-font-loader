@@ -8504,12 +8504,13 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
     }
     this._isScanning = true;
     try {
-      await this._ensureFolder(this.settings.fontSourceDir);
-      const dirList = await this.app.vault.adapter.list(this.settings.fontSourceDir);
+      const settings = this.settings;
+      const sourceDir = settings.fontSourceDir;
+      await this._ensureFolder(sourceDir);
+      const dirList = await this.app.vault.adapter.list(sourceDir);
       const fontDirs = dirList.folders;
-      const previousFonts = this.settings.availableFonts;
-      this.settings.availableFonts = [];
-      this.settings.fontFamilies = [];
+      const previousFonts = settings.availableFonts;
+      const families = [];
       const fontMap = new Map;
       for (const fontDir of fontDirs) {
         try {
@@ -8605,10 +8606,11 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
             }
           }
           if (family2.hasRegular || family2.hasItalic || family2.hasBold || family2.hasBoldItalic) {
-            this.settings.fontFamilies.push(family2);
+            families.push(family2);
           }
         } catch (error) {
           this._logError(`[Local Font Loader] Failed to process font family: ${fontDir}`, error);
+          return;
         }
       }
       for (const prevFont of previousFonts) {
@@ -8627,7 +8629,10 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
           fontMap.set(prevFont.name, cleanFont);
         }
       }
-      this.settings.availableFonts = Array.from(fontMap.values());
+      if (this.settings !== settings || settings.fontSourceDir !== sourceDir)
+        return;
+      settings.availableFonts = Array.from(fontMap.values());
+      settings.fontFamilies = families;
       if (persist || this._settingsFilePresent)
         await this.saveSettings();
       await this._refreshFontExistence();

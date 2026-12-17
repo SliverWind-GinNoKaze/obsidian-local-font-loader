@@ -390,3 +390,47 @@ describe('device preset plugin flow', () => {
         expect(saved).toBe(true);
     });
 });
+
+test('a failed family listing keeps the last complete catalog visible and unsaved', async () => {
+    const { plugin } = await fixture();
+    plugin.settings = structuredClone(DEFAULT_SETTINGS);
+    plugin.settings.fontSourceDir = 'Fonts';
+    plugin.settings.availableFonts = [font];
+    plugin.settings.fontFamilies = [{ folderPath: 'Fonts/A', familyName: 'Test' }];
+    const before = structuredClone(plugin.settings);
+    let during;
+    let saves = 0;
+    plugin.saveSettings = async () => { saves++; };
+    const adapter = plugin.app.vault.adapter;
+    adapter.exists = async () => true;
+    adapter.list = async (path: string) => {
+        if (path === 'Fonts') return { folders: ['Fonts/A'], files: [] };
+        during = structuredClone(plugin.settings);
+        throw new Error('temporary listing error');
+    };
+    await plugin.scanFonts();
+    expect(during).toEqual(before);
+    expect(plugin.settings).toEqual(before);
+    expect(saves).toBe(0);
+    adapter.list = async () => ({ folders: [], files: [] });
+    await plugin.scanFonts();
+    expect(plugin.settings.availableFonts).toEqual([]);
+    expect(saves).toBe(1);
+});
+
+test('changing the source during a scan discards the old directory results', async () => {
+    const { plugin } = await fixture();
+    plugin.settings = structuredClone(DEFAULT_SETTINGS);
+    plugin.settings.availableFonts = [font];
+    const adapter = plugin.app.vault.adapter;
+    adapter.exists = async () => true;
+    adapter.list = async () => {
+        plugin.settings.fontSourceDir = 'NewFonts';
+        return { folders: [], files: [] };
+    };
+    let saves = 0;
+    plugin.saveSettings = async () => { saves++; };
+    await plugin.scanFonts();
+    expect(plugin.settings.availableFonts).toEqual([font]);
+    expect(saves).toBe(0);
+});
