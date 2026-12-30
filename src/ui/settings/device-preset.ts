@@ -179,6 +179,7 @@ export function renderDeviceAndPresetSection(tab: FontManagerSettingTab, contain
             // Reload settings (read from the file)
             await tab.plugin.loadSettings();
             await tab.plugin.repairDeviceList();
+            await tab.plugin._registerCurrentDevice();
             await tab.plugin._ensureDevicePreset();
             await tab.plugin.applyFonts();
             // Re-render the entire settings page
@@ -210,8 +211,10 @@ export function renderDeviceAndPresetSection(tab: FontManagerSettingTab, contain
                     preset.name,
                     async (newName) => {
                         if (newName !== preset.name) {
-                            await tab.plugin.renamePreset(preset.id, newName);
-                            tab.update();
+                            const renamed = await tab.plugin.renamePreset(preset.id, newName);
+                            if (renamed) {
+                                tab.update();
+                            }
                         }
                     }
                 ).open();
@@ -223,9 +226,12 @@ export function renderDeviceAndPresetSection(tab: FontManagerSettingTab, contain
             setIcon(copyBtn, 'copy');
             tab._addEventListener(copyBtn, 'click', async () => {
                 const copyName = `${preset.name}${t('copySuffix')}`;
-                await tab.plugin.copyPresetForDevice(preset.id, copyName);
-                new Notice(`✓ ${t('presetCopied')}: ${copyName}`, 2000);
-                tab.update();
+                const created = await tab.plugin.copyPresetForDevice(preset.id, copyName);
+                if (created) {
+                    tab._activePresetId = created.id;
+                    new Notice(`✓ ${t('presetCopied')}: ${created.name}`, 2000);
+                    tab.update();
+                }
             });
 
             if (preset.id !== 'default-preset') {
@@ -266,8 +272,10 @@ export function renderDeviceAndPresetSection(tab: FontManagerSettingTab, contain
                 devicesContainer.classList.add('drag-over');
             });
 
-            tab._addEventListener(devicesContainer, 'dragleave', () => {
-                devicesContainer.classList.remove('drag-over');
+            tab._addEventListener(devicesContainer, 'dragleave', (e: DragEvent) => {
+                if (!devicesContainer.contains(e.relatedTarget as Node | null)) {
+                    devicesContainer.classList.remove('drag-over');
+                }
             });
 
             tab._addEventListener(devicesContainer, 'drop', async (e: DragEvent) => {
@@ -275,44 +283,20 @@ export function renderDeviceAndPresetSection(tab: FontManagerSettingTab, contain
                 devicesContainer.classList.remove('drag-over');
                 if (tab.plugin.settings.deviceTypeModeEnabled) return;
 
-                const deviceId = e.dataTransfer?.getData('text/plain') ?? '';
+                const deviceId = (e.dataTransfer?.getData('text/plain') ?? '').trim();
                 const targetPresetId = devicesContainer.dataset.presetId ?? '';
+                if (!deviceId || !targetPresetId) return;
+                if (!tab.plugin._getKnownDeviceIds().includes(deviceId)) return;
+                if (!tab.plugin.settings.presets.some(p => p.id === targetPresetId)) return;
 
                 await tab.plugin.assignDeviceToPreset(deviceId, targetPresetId);
                 tab.update();
             });
 
-            // Get the device list to display
-            let devicesToShow: string[] = [];
-            if (tab.plugin.settings.deviceTypeModeEnabled) {
-                // 类别模式下预设由设备类型决定，targetDevices 为空是正常状态；按它分组会把所有
-                // 设备都塞进全局预设。Show each device under the preset that actually applies.
-                devicesToShow = Object.keys(tab.plugin.settings.deviceNameMap || {})
-                    .filter(id => tab.plugin._getPresetForDevice(id)?.id === preset.id);
-            } else if (preset.id === 'default-preset') {
-                // Default global preset: show all unassigned devices
-                const allDeviceIds = new Set<string>();
-
-                // Collect all known devices (from deviceNameMap)
-                if (tab.plugin.settings.deviceNameMap) {
-                    Object.keys(tab.plugin.settings.deviceNameMap).forEach(id => {
-                        allDeviceIds.add(id);
-                    });
-                }
-
-                // Find unassigned devices (not in any custom preset's targetDevices)
-                const assignedDevices = new Set<string>();
-                tab.plugin.settings.presets.forEach(p => {
-                    if (p.id !== 'default-preset') {
-                        p.targetDevices.forEach(id => assignedDevices.add(id));
-                    }
-                });
-
-                devicesToShow = Array.from(allDeviceIds).filter(id => !assignedDevices.has(id));
-            } else {
-                // Custom preset: show its targetDevices
-                devicesToShow = preset.targetDevices;
-            }
+            // 两种模式统一按设备实际生效预设分组，确保界面与生效结果完全一致且无重复项。
+            // Always group known devices by their effective preset so UI matches runtime resolution.
+            const devicesToShow = tab.plugin._getKnownDeviceIds()
+                .filter(id => tab.plugin._getPresetForDevice(id)?.id === preset.id);
 
             if (devicesToShow.length === 0) {
                 devicesContainer.createEl('p', {
@@ -515,9 +499,7 @@ export function renderDeviceAndPresetSection(tab: FontManagerSettingTab, contain
                         setIcon(moveBtn, 'move');
                         tab._addEventListener(moveBtn, 'click', (e: MouseEvent) => {
                             e.stopPropagation();
-                            const currentPreset = tab.plugin.settings.presets.find(p =>
-                                p.targetDevices.includes(deviceId)
-                            );
+                            const currentPreset = tab.plugin._getPresetForDevice(deviceId);
                             // 使用原生菜单，不依赖隐藏选择框或失焦时序；Use the native menu lifecycle.
                             const menu = new Menu();
                             tab.plugin.settings.presets.forEach(preset => {
@@ -629,9 +611,12 @@ export function renderDeviceAndPresetSection(tab: FontManagerSettingTab, contain
                         return;
                     }
                     const copyName = `${devicePreset.name}${t('copySuffix')}`;
-                    await tab.plugin.copyPresetForDevice(devicePreset.id, copyName);
-                    new Notice(`✓ ${t('presetCopied')}: ${copyName}`, 2000);
-                    tab.update();
+                    const created = await tab.plugin.copyPresetForDevice(devicePreset.id, copyName);
+                    if (created) {
+                        tab._activePresetId = created.id;
+                        new Notice(`✓ ${t('presetCopied')}: ${created.name}`, 2000);
+                        tab.update();
+                    }
                 });
             });
 }

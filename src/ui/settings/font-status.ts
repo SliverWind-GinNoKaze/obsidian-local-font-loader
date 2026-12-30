@@ -136,13 +136,18 @@ export function renderFontStatusSection(tab: FontManagerSettingTab, containerEl:
 
         tab._addEventListener(rescanBtn, 'click', async () => {
             rescanBtn.disabled = true;
-            await tab.plugin.scanFonts();
-            new Notice(t('fontsRescanned') || '✓ 字体已重新扫描');
-
-            // Re-render so the font dropdowns pick up the rescanned list — they read
-            // settings.availableFonts when they are built, so without this the new families stay
-            // invisible until the settings tab is reopened by hand.
-            tab.update();
+            try {
+                const scanned = await tab.plugin.scanFonts();
+                if (scanned) {
+                    new Notice(t('fontsRescanned') || '✓ 字体已重新扫描');
+                    // Re-render so the font dropdowns pick up the rescanned list — they read
+                    // settings.availableFonts when they are built, so without this the new families stay
+                    // invisible until the settings tab is reopened by hand.
+                    tab.update();
+                }
+            } finally {
+                rescanBtn.disabled = false;
+            }
         });
 
         // Font list (must be defined first for the button event listeners)

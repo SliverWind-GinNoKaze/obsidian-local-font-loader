@@ -6,9 +6,9 @@ import type { MathJaxFontData } from './obsidian-extras';
 
 import { t } from './i18n';
 import { replaceableMathEntries, mathGlyphSelector } from './math-glyph-policy';
-import { isRecord, normalizeSettings, parseFontFamilyMetadata } from './settings-validation';
+import { isRecord, normalizeSettings, normalizeVaultRelativePath, parseFontFamilyMetadata } from './settings-validation';
 import type { FontFamilyMetadata } from './settings-validation';
-import { detectDeviceType, getRecordedDeviceType, resolveDevicePreset, bindDeviceTypeToPreset } from './device-mode';
+import { DEVICE_TYPES, detectDeviceType, getRecordedDeviceType, resolveDevicePreset, bindDeviceTypeToPreset } from './device-mode';
 import type { DeviceType, FontFamily, FontVariantType } from './types';
 import { parseFontMetadata } from './font-metadata';
 import { DEFAULT_SETTINGS } from './constants';
@@ -521,63 +521,7 @@ export default class LocalFontLoaderPlugin extends Plugin {
             // writes its metadata to the id it actually ends up holding.
             await this.repairDeviceList();
 
-            // Read the id back rather than reusing the local: a repair may have remapped this
-            // device onto the id that survived, and every write below has to land on that one.
-            const activeDeviceId = this.currentDeviceId;
-
-            const deviceInfo = { ...this._detectDeviceInfo(), type: detectDeviceType(Platform) };
-            const previousMeta = this.settings.deviceMeta[activeDeviceId];
-            // A shape mismatch counts as a change too, so metadata written by an older version
-            // (an entry still carrying a dropped key, for instance) is rewritten instead of
-            // lingering forever — those keys are no longer compared, so nothing else would
-            // ever notice them. The recorded lifetime is excluded: it is not detected, it is
-            // history, and rewriting it would erase the evidence a repair reads.
-            const legacyShape = previousMeta
-                ? Object.keys(previousMeta).some(key => !RECORDED_META_KEYS.includes(key))
-                : false;
-            const metaChanged = !previousMeta
-                || previousMeta.platform !== deviceInfo.platform
-                || previousMeta.os !== deviceInfo.os
-                || previousMeta.model !== deviceInfo.model
-                || previousMeta.hostname !== deviceInfo.hostname
-                || previousMeta.type !== deviceInfo.type
-                || legacyShape;
-
-            // When this device was last here. Refreshed at most every few hours: the evidence a
-            // repair needs is measured in days, and every write is a synced write.
-            const seenAt = new Date().toISOString();
-            const lastSeenTime = previousMeta && previousMeta.lastSeen ? Date.parse(previousMeta.lastSeen) : Number.NaN;
-            const seenStale = Number.isNaN(lastSeenTime) || (Date.now() - lastSeenTime) > SEEN_REFRESH_MS;
-            const lifetime = {
-                firstSeen: (previousMeta && previousMeta.firstSeen) || seenAt,
-                lastSeen: seenStale ? seenAt : previousMeta.lastSeen,
-            };
-
-            const isKnownDevice = Boolean(this.settings.deviceNameMap[activeDeviceId]);
-
-            // A name this plugin generated is refreshed on upgrade (e.g. "Desktop-Linux" becomes
-            // the hostname); a name the user typed is never touched.
-            const storedName = this.settings.deviceNameMap[activeDeviceId];
-            const generatedNameOutdated = isKnownDevice
-                && this._isGeneratedDeviceName(storedName, previousMeta)
-                && storedName !== this._getDefaultDeviceName(deviceInfo);
-
-            if (!isKnownDevice) {
-                this.settings.deviceMeta[activeDeviceId] = { ...deviceInfo, ...lifetime };
-                this.settings.deviceNameMap[activeDeviceId] = this._getDefaultDeviceName(deviceInfo);
-                await this._persistStartupState();
-
-            } else if (metaChanged || generatedNameOutdated || seenStale) {
-                this.settings.deviceMeta[activeDeviceId] = { ...deviceInfo, ...lifetime };
-
-                if (generatedNameOutdated) {
-                    this.settings.deviceNameMap[activeDeviceId] = this._getDefaultDeviceName(deviceInfo);
-
-                }
-
-                await this._persistStartupState();
-
-            }
+            await this._registerCurrentDevice();
 
         // Ensure the current device has a preset
         await this._ensureDevicePreset();
@@ -899,17 +843,107 @@ export default class LocalFontLoaderPlugin extends Plugin {
         await this.saveSettings();
     }
 
+    /** 当前设备元数据注册与同步后恢复；Register or refresh this device after load or sync. */
+    async _registerCurrentDevice(): Promise<void> {
+        if (!this.currentDeviceId) return;
+        if (!this.settings.deviceNameMap) this.settings.deviceNameMap = {};
+        if (!this.settings.deviceMeta) this.settings.deviceMeta = {};
+        if (!this.settings.deviceAliases) this.settings.deviceAliases = {};
+
+        // Read the id back rather than reusing a stale local: a repair may have remapped this
+        // device onto the id that survived, and every write below has to land on that one.
+        const activeDeviceId = this.currentDeviceId;
+
+        const deviceInfo = { ...this._detectDeviceInfo(), type: detectDeviceType(Platform) };
+        const previousMeta = this.settings.deviceMeta[activeDeviceId];
+        // A shape mismatch counts as a change too, so metadata written by an older version
+        // (an entry still carrying a dropped key, for instance) is rewritten instead of
+        // lingering forever — those keys are no longer compared, so nothing else would
+        // ever notice them. The recorded lifetime is excluded: it is not detected, it is
+        // history, and rewriting it would erase the evidence a repair reads.
+        const legacyShape = previousMeta
+            ? Object.keys(previousMeta).some(key => !RECORDED_META_KEYS.includes(key))
+            : false;
+        const metaChanged = !previousMeta
+            || previousMeta.platform !== deviceInfo.platform
+            || previousMeta.os !== deviceInfo.os
+            || previousMeta.model !== deviceInfo.model
+            || previousMeta.hostname !== deviceInfo.hostname
+            || previousMeta.type !== deviceInfo.type
+            || legacyShape;
+
+        // When this device was last here. Refreshed at most every few hours: the evidence a
+        // repair needs is measured in days, and every write is a synced write.
+        const seenAt = new Date().toISOString();
+        const lastSeenTime = previousMeta && previousMeta.lastSeen ? Date.parse(previousMeta.lastSeen) : Number.NaN;
+        const seenStale = Number.isNaN(lastSeenTime) || (Date.now() - lastSeenTime) > SEEN_REFRESH_MS;
+        const lifetime = {
+            firstSeen: (previousMeta && previousMeta.firstSeen) || seenAt,
+            lastSeen: seenStale ? seenAt : previousMeta.lastSeen,
+        };
+
+        const isKnownDevice = Boolean(this.settings.deviceNameMap[activeDeviceId]);
+
+        // A name this plugin generated is refreshed on upgrade (e.g. "Desktop-Linux" becomes
+        // the hostname); a name the user typed is never touched.
+        const storedName = this.settings.deviceNameMap[activeDeviceId];
+        const generatedNameOutdated = isKnownDevice
+            && this._isGeneratedDeviceName(storedName, previousMeta)
+            && storedName !== this._getDefaultDeviceName(deviceInfo);
+
+        if (!isKnownDevice) {
+            this.settings.deviceMeta[activeDeviceId] = { ...deviceInfo, ...lifetime };
+            this.settings.deviceNameMap[activeDeviceId] = this._getDefaultDeviceName(deviceInfo);
+            await this._persistStartupState();
+        } else if (metaChanged || generatedNameOutdated || seenStale) {
+            this.settings.deviceMeta[activeDeviceId] = { ...deviceInfo, ...lifetime };
+            if (generatedNameOutdated) {
+                this.settings.deviceNameMap[activeDeviceId] = this._getDefaultDeviceName(deviceInfo);
+            }
+            await this._persistStartupState();
+        }
+    }
+
+    /** 汇总所有已知设备 ID，避免各映射表漂移导致界面漏显；Collect all known device ids once. */
+    _getKnownDeviceIds(): string[] {
+        const ids = new Set<string>();
+        if (this.currentDeviceId) ids.add(this.currentDeviceId);
+        for (const id of Object.keys(this.settings.deviceNameMap || {})) ids.add(id);
+        for (const id of Object.keys(this.settings.deviceMeta || {})) ids.add(id);
+        for (const preset of this.settings.presets || []) {
+            for (const id of preset.targetDevices || []) ids.add(id);
+        }
+        return Array.from(ids);
+    }
+
+    /** 生成不重名的预设名称；Ensure copied presets do not collide on display name. */
+    _makeUniquePresetName(baseName: string): string {
+        const trimmed = baseName.trim() || 'Preset';
+        const existing = new Set(this.settings.presets.map(p => p.name));
+        if (!existing.has(trimmed)) return trimmed;
+        let suffix = 2;
+        while (existing.has(`${trimmed} ${suffix}`)) suffix++;
+        return `${trimmed} ${suffix}`;
+    }
+
     /**
      * Rename a preset
      * @param {string} presetId - The preset ID
      * @param {string} newName - The new name
      */
-    async renamePreset(presetId: string, newName: string) {
+    async renamePreset(presetId: string, newName: string): Promise<boolean> {
+        const trimmed = newName.trim();
+        if (!trimmed) return false;
         const preset = this.settings.presets.find(p => p.id === presetId);
-        if (preset) {
-            preset.name = newName;
-            await this.saveSettings();
+        if (!preset) return false;
+        if (preset.name === trimmed) return false;
+        if (this.settings.presets.some(p => p.id !== presetId && p.name === trimmed)) {
+            new Notice(t('presetNameExists'), 3000);
+            return false;
         }
+        preset.name = trimmed;
+        await this.saveSettings();
+        return true;
     }
 
     /**
@@ -930,11 +964,24 @@ export default class LocalFontLoaderPlugin extends Plugin {
         const preset = this.settings.presets.find(p => p.id === presetId);
         if (!preset) return;
 
+        const wasActive = this._getDevicePreset()?.id === presetId;
+
         // Confirmation logic removed; handled by the UI layer
 
         // Delete preset (devices automatically fall back to the global preset via _getDevicePreset())
         this.settings.presets = this.settings.presets.filter(p => p.id !== presetId);
+        for (const type of DEVICE_TYPES) {
+            if (this.settings.deviceTypePresets?.[type] === presetId) {
+                delete this.settings.deviceTypePresets[type];
+            }
+        }
+        if (this.settings.mobileDevicePreset === presetId) {
+            delete this.settings.mobileDevicePreset;
+        }
         await this.saveSettings();
+        if (wasActive) {
+            await this.applyFonts();
+        }
     }
 
     /**
@@ -959,22 +1006,25 @@ export default class LocalFontLoaderPlugin extends Plugin {
      * @param {string} sourcePresetId - The source preset ID
      * @param {string} newPresetName - The new preset name (usually "<original name>_Copy")
      */
-    async copyPresetForDevice(sourcePresetId: string, newPresetName: string) {
+    async copyPresetForDevice(sourcePresetId: string, newPresetName: string): Promise<FontPreset | undefined> {
         // Clone from the passed-in source preset (not the current device preset)
         const sourcePreset = this.settings.presets.find(p => p.id === sourcePresetId);
-        if (!sourcePreset) return;
+        if (!sourcePreset) return undefined;
+
+        const uniqueName = this._makeUniquePresetName(newPresetName || sourcePreset.name);
 
         // Deep-clone the source preset as the base of the new preset
         const newPreset: FontPreset = {
             ...structuredClone(sourcePreset),
             id: this._generateUUID(),
-            name: newPresetName, // use the passed-in name ("<original>_Copy")
+            name: uniqueName, // use a unique name ("<original>_Copy", "<original>_Copy 2", …)
             targetDevices: this.settings.deviceTypeModeEnabled ? [] : [this.currentDeviceId] // new preset contains only the current device
         };
 
         this.settings.presets.push(newPreset);
         // 复制与手动分配共用入口；Copying must replace every previous binding and apply fonts.
         await this.assignDeviceToPreset(this.currentDeviceId, newPreset.id);
+        return newPreset;
     }
 
     /**
@@ -994,6 +1044,7 @@ export default class LocalFontLoaderPlugin extends Plugin {
      * @param {string} deviceId - The device ID to remove
      */
     async removeDeviceFromPresets(deviceId: string) {
+        if (!deviceId || deviceId === this.currentDeviceId) return;
         delete this.settings.deviceTypeOverrides?.[deviceId];
         // Remove the device from all presets' targetDevices
         this.settings.presets.forEach(preset => {
@@ -1064,12 +1115,24 @@ export default class LocalFontLoaderPlugin extends Plugin {
             if (this.settings.deviceMeta) {
                 delete this.settings.deviceMeta[id];
             }
+            if (this.settings.deviceTypeOverrides) {
+                delete this.settings.deviceTypeOverrides[id];
+            }
         });
 
         let orphanCount = 0;
         Object.keys(this.settings.deviceMeta || {}).forEach(id => {
             if (!nameMap[id]) {
                 delete this.settings.deviceMeta[id];
+                if (this.settings.deviceTypeOverrides) {
+                    delete this.settings.deviceTypeOverrides[id];
+                }
+                orphanCount++;
+            }
+        });
+        Object.keys(this.settings.deviceTypeOverrides || {}).forEach(id => {
+            if (!nameMap[id] && id !== this.currentDeviceId) {
+                delete this.settings.deviceTypeOverrides[id];
                 orphanCount++;
             }
         });
@@ -1852,16 +1915,26 @@ export default class LocalFontLoaderPlugin extends Plugin {
      * @param {FileList} files - The list of font files selected by the user
      */
     async importFontsFromFiles(files: FileList) {
+        const sourceDir = normalizeVaultRelativePath(this.settings.fontSourceDir);
+        if (!sourceDir) {
+            this._logError('[Local Font Loader] Refusing to import into invalid fontSourceDir:', this.settings.fontSourceDir);
+            return 0;
+        }
 
         let imported = 0;
 
         for (const file of files) {
             try {
+                const fileName = (file.name || '').trim();
+                if (!fileName || /[\\/:]/.test(fileName) || fileName === '.' || fileName === '..') {
+                    this._logError(`[Local Font Loader] Refusing unsafe font filename: ${file.name}`);
+                    continue;
+                }
                 const arrayBuffer = await file.arrayBuffer();
 
                 // Default to the "Imported" folder
-                const targetDir = `${this.settings.fontSourceDir}/Imported`;
-                const targetPath = `${targetDir}/${file.name}`;
+                const targetDir = `${sourceDir}/Imported`;
+                const targetPath = `${targetDir}/${fileName}`;
 
                 // Ensure the directory exists, its parents included
                 await this._ensureFolder(targetDir);
@@ -1877,12 +1950,12 @@ export default class LocalFontLoaderPlugin extends Plugin {
         return imported;
     }
 
-    async scanFonts(persist = true) {
+    async scanFonts(persist = true): Promise<boolean> {
 
         // Concurrency lock: prevent multiple simultaneous scans
         if (this._isScanning) {
 
-            return;
+            return false;
         }
         this._isScanning = true;
 
@@ -1891,13 +1964,25 @@ export default class LocalFontLoaderPlugin extends Plugin {
             // Create the source directory on first run instead of failing to list it. The entire
             // chain is created, because a configured source path can be several levels deep.
             const settings = this.settings;
-            const sourceDir = settings.fontSourceDir;
+            const sourceDir = normalizeVaultRelativePath(settings.fontSourceDir);
+            if (!sourceDir) {
+                this._logError('[Local Font Loader] Refusing to scan invalid or vault-root fontSourceDir:', settings.fontSourceDir);
+                return false;
+            }
             await this._ensureFolder(sourceDir);
 
             // Get all subfolders in font directory
             const dirList = await this.app.vault.adapter.list(sourceDir);
 
-            const fontDirs = dirList.folders;
+            // 仅扫描源目录内的非隐藏子目录，杜绝全盘/越界扫描；Restrict scan to non-hidden subfolders of sourceDir.
+            const sourcePrefix = `${sourceDir}/`;
+            const fontDirs = (dirList.folders || [])
+                .map(folder => normalizeVaultRelativePath(folder))
+                .filter((folder): folder is string => {
+                    if (!folder || !folder.startsWith(sourcePrefix)) return false;
+                    const relative = folder.slice(sourcePrefix.length);
+                    return !relative.split('/').some(segment => segment.startsWith('.'));
+                });
 
             // Capture the old list so entries whose source file is missing can be merged back after scanning
             const previousFonts = settings.availableFonts;
@@ -2038,7 +2123,7 @@ export default class LocalFontLoaderPlugin extends Plugin {
 
                 } catch (error) {
                     this._logError(`[Local Font Loader] Failed to process font family: ${fontDir}`, error);
-                    return;
+                    return false;
                 }
             }
 
@@ -2056,7 +2141,7 @@ export default class LocalFontLoaderPlugin extends Plugin {
             }
 
             // 丢弃过期扫描。Discard results after a reload or source change.
-            if (this.settings !== settings || settings.fontSourceDir !== sourceDir) return;
+            if (this.settings !== settings || normalizeVaultRelativePath(settings.fontSourceDir) !== sourceDir) return false;
             settings.availableFonts = Array.from(fontMap.values());
             settings.fontFamilies = families;
 
@@ -2065,10 +2150,12 @@ export default class LocalFontLoaderPlugin extends Plugin {
 
             // Rebuild the runtime existence cache after scanning (status is memory-only; never written to data.json)
             await this._refreshFontExistence();
+            return true;
 
         } catch (error) {
             this._logError('[Local Font Loader] Font scan failed:', error);
             // 扫描失败时不持久化半成品；Never persist a partial scan after failure.
+            return false;
         } finally {
             // Release the lock
             this._isScanning = false;
@@ -3474,6 +3561,7 @@ export default class LocalFontLoaderPlugin extends Plugin {
             // pass: the file it saves matches the settings it saved from.
             try {
                 await this.repairDeviceList();
+                await this._registerCurrentDevice();
                 await this._ensureDevicePreset();
             } catch (error) {
                 this._logError('[Local Font Loader] Device-list repair failed:', error);

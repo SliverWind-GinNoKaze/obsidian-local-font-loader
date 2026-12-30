@@ -12,6 +12,20 @@ import { TFolder } from 'obsidian';
 
 import { t } from '../../i18n';
 
+/** 排除库根目录与隐藏目录，避免误选导致全库扫描；Exclude vault root and dotfolders. */
+function listSelectableVaultFolders(app: App): TFolder[] {
+    return app.vault.getAllLoadedFiles()
+        .filter((file): file is TFolder => {
+            if (!(file instanceof TFolder)) return false;
+            if (typeof file.isRoot === 'function' && file.isRoot()) return false;
+            const path = (file.path || '').replace(/\\/g, '/').trim();
+            if (!path || path === '/' || path === '.') return false;
+            if (path.split('/').some(segment => segment.startsWith('.'))) return false;
+            return true;
+        })
+        .sort((a, b) => a.path.localeCompare(b.path));
+}
+
 /** Suggests the vault's folders while a path is typed. */
 class FolderInputSuggest extends AbstractInputSuggest<TFolder> {
     constructor(app: App, textInputEl: HTMLInputElement, private readonly onPick: (path: string) => void) {
@@ -35,9 +49,7 @@ class FolderInputSuggest extends AbstractInputSuggest<TFolder> {
     }
 
     private vaultFolders(): TFolder[] {
-        return this.app.vault.getAllLoadedFiles()
-            .filter((file): file is TFolder => file instanceof TFolder)
-            .sort((a, b) => a.path.localeCompare(b.path));
+        return listSelectableVaultFolders(this.app);
     }
 }
 
@@ -49,9 +61,7 @@ class FolderPickerModal extends FuzzySuggestModal<TFolder> {
     }
 
     getItems(): TFolder[] {
-        return this.app.vault.getAllLoadedFiles()
-            .filter((file): file is TFolder => file instanceof TFolder)
-            .sort((a, b) => a.path.localeCompare(b.path));
+        return listSelectableVaultFolders(this.app);
     }
 
     getItemText(folder: TFolder): string {

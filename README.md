@@ -24,7 +24,7 @@
 
 #### Manual Installation
 
-1. Download the latest release from [GitHub Releases](https://github.com/lmce72/obsidian-local-font-loader/releases)
+1. Download the latest release from [GitHub Releases](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/releases)
 2. Extract `main.js`, `manifest.json`, and `styles.css` to your vault's plugins folder:
    ```
    <vault>/.obsidian/plugins/local-font-loader/
@@ -127,7 +127,7 @@ This plugin was developed with the assistance of **Claude** (Anthropic), an AI a
 
 ### Support
 
-If you encounter any issues or have feature requests, please [open an issue on GitHub](https://github.com/lmce72/obsidian-local-font-loader/issues).
+If you encounter any issues or have feature requests, please [open an issue on GitHub](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/issues).
 
 ### Development
 
@@ -190,7 +190,7 @@ release with the changelog section as its body.
 
 #### 手动安装
 
-1. 从 [GitHub Releases](https://github.com/lmce72/obsidian-local-font-loader/releases) 下载最新版本
+1. 从 [GitHub Releases](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/releases) 下载最新版本
 2. 将 `main.js`、`manifest.json` 和 `styles.css` 解压到仓库的插件文件夹：
    ```
    <仓库>/.obsidian/plugins/local-font-loader/
@@ -261,7 +261,7 @@ release with the changelog section as its body.
 
 ### 支持
 
-如遇到问题或有功能需求，请[在 GitHub 提交 issue](https://github.com/lmce72/obsidian-local-font-loader/issues)。
+如遇到问题或有功能需求，请[在 GitHub 提交 issue](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/issues)。
 
 ---
 
@@ -285,7 +285,7 @@ release with the changelog section as its body.
 
 #### 手動安裝
 
-1. 從 [GitHub Releases](https://github.com/lmce72/obsidian-local-font-loader/releases) 下載最新版本
+1. 從 [GitHub Releases](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/releases) 下載最新版本
 2. 將 `main.js`、`manifest.json` 和 `styles.css` 解壓縮到儲存庫的外掛程式資料夾：
    ```
    <儲存庫>/.obsidian/plugins/local-font-loader/
@@ -356,7 +356,7 @@ release with the changelog section as its body.
 
 ### 支援
 
-如遇到問題或有功能需求，請[在 GitHub 提交 issue](https://github.com/lmce72/obsidian-local-font-loader/issues)。
+如遇到問題或有功能需求，請[在 GitHub 提交 issue](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/issues)。
 
 ---
 
@@ -380,7 +380,7 @@ release with the changelog section as its body.
 
 #### 手動インストール
 
-1. [Releases](https://github.com/lmce72/obsidian-local-font-loader/releases) から最新版をダウンロード
+1. [Releases](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/releases) から最新版をダウンロード
 2. `main.js`、`manifest.json`、`styles.css` を Vault のプラグインフォルダに展開：
    ```
    <vault>/.obsidian/plugins/local-font-loader/
@@ -451,7 +451,7 @@ release with the changelog section as its body.
 
 ### サポート
 
-問題が発生した場合や機能リクエストがある場合は、[GitHub で issue を開いてください](https://github.com/lmce72/obsidian-local-font-loader/issues)。
+問題が発生した場合や機能リクエストがある場合は、[GitHub で issue を開いてください](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/issues)。
 
 ---
 
@@ -475,7 +475,7 @@ release with the changelog section as its body.
 
 #### 수동 설치
 
-1. [Releases](https://github.com/lmce72/obsidian-local-font-loader/releases)에서 최신 버전 다운로드
+1. [Releases](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/releases)에서 최신 버전 다운로드
 2. `main.js`, `manifest.json`, `styles.css`를 보관함의 플러그인 폴더에 압축 해제:
    ```
    <vault>/.obsidian/plugins/local-font-loader/
@@ -546,7 +546,7 @@ release with the changelog section as its body.
 
 ### 지원
 
-문제가 발생하거나 기능 요청이 있는 경우 [GitHub에서 issue를 열어주세요](https://github.com/lmce72/obsidian-local-font-loader/issues).
+문제가 발생하거나 기능 요청이 있는 경우 [GitHub에서 issue를 열어주세요](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/issues).
 
 ---
 
@@ -570,7 +570,7 @@ release with the changelog section as its body.
 
 #### Instalación Manual
 
-1. Descarga la última versión desde [GitHub Releases](https://github.com/lmce72/obsidian-local-font-loader/releases)
+1. Descarga la última versión desde [GitHub Releases](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/releases)
 2. Extrae `main.js`, `manifest.json` y `styles.css` a la carpeta de complementos de tu bóveda:
    ```
    <bóveda>/.obsidian/plugins/local-font-loader/
@@ -641,7 +641,7 @@ Este plugin fue desarrollado con la asistencia de **Claude** (Anthropic), un asi
 
 ### Soporte
 
-Si encuentras algún problema o tienes solicitudes de funciones, por favor [abre un issue en GitHub](https://github.com/lmce72/obsidian-local-font-loader/issues).
+Si encuentras algún problema o tienes solicitudes de funciones, por favor [abre un issue en GitHub](https://github.com/SliverWind-GinNoKaze/obsidian-local-font-loader/issues).
 
 ## Device type mode / 设备类型模式
 

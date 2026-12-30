@@ -8,6 +8,7 @@
 import { Notice, Setting, setIcon } from 'obsidian';
 
 import { t } from '../../i18n';
+import { normalizeVaultRelativePath } from '../../settings-validation';
 import type { FontCategoryKey, PresetFonts } from '../../types';
 import type FontManagerSettingTab from '../settings-tab';
 import { addFolderPathInput } from './folder-input';
@@ -28,8 +29,14 @@ export function renderDirectoryAndApplicationSection(tab: FontManagerSettingTab,
             .setName(t('fontSourceDir'))
             .setDesc(t('fontSourceDirDesc'));
 
+        let pendingSourceDir = tab.plugin.settings.fontSourceDir;
         addFolderPathInput(sourceDirSetting, tab.app, tab.plugin.settings.fontSourceDir, (value) => {
-            tab.plugin.settings.fontSourceDir = value;
+            pendingSourceDir = value;
+            // 不把空路径、根目录或越界路径写入配置，避免全盘/全库扫描；Reject root or escaping paths.
+            const normalized = normalizeVaultRelativePath(value);
+            if (!normalized) return;
+            if (tab.plugin.settings.fontSourceDir === normalized) return;
+            tab.plugin.settings.fontSourceDir = normalized;
             void tab.plugin.saveSettings().catch(error => {
                 tab.plugin._logError('[Local Font Loader] Failed to save the font source directory:', error);
                 new Notice(t('deleteError'));
@@ -39,9 +46,20 @@ export function renderDirectoryAndApplicationSection(tab: FontManagerSettingTab,
         sourceDirSetting.addButton(btn => btn
             .setButtonText(t('scanFonts'))
             .onClick(async () => {
-                await tab.plugin.scanFonts();
-                new Notice('✓ Font list updated');
-                tab.update();
+                const normalized = normalizeVaultRelativePath(pendingSourceDir);
+                if (!normalized) {
+                    new Notice(`${t('fontSourceDir')}: ${t('fontSourceDirDesc')}`, 4000);
+                    return;
+                }
+                if (tab.plugin.settings.fontSourceDir !== normalized) {
+                    tab.plugin.settings.fontSourceDir = normalized;
+                    await tab.plugin.saveSettings();
+                }
+                const scanned = await tab.plugin.scanFonts();
+                if (scanned) {
+                    new Notice('✓ Font list updated');
+                    tab.update();
+                }
             })
         );
 
@@ -65,9 +83,11 @@ export function renderDirectoryAndApplicationSection(tab: FontManagerSettingTab,
         // Preset selector (select the preset to configure)
         const currentDevicePreset = tab.plugin._getDevicePreset();
 
-        // If _activePresetId is not explicitly set, default to the current device's preset
-        if (!tab._activePresetId) {
-            tab._activePresetId = currentDevicePreset ? currentDevicePreset.id : 'default-preset';
+        // If _activePresetId is unset or points to a preset removed via sync, fall back to the current device's preset
+        if (!tab._activePresetId || !tab.plugin.settings.presets.some(p => p.id === tab._activePresetId)) {
+            tab._activePresetId = currentDevicePreset?.id
+                ?? tab.plugin.settings.presets[0]?.id
+                ?? 'default-preset';
         }
 
         new Setting(containerEl)

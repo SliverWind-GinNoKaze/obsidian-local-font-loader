@@ -49,8 +49,8 @@ export default class FontManagerSettingTab extends PluginSettingTab {
     /** Fires when another device syncs a change into data.json. */
     _settingsChangedHandler!: () => void;
 
-    /** Preset currently being edited. */
-    _activePresetId = 'default-preset';
+    /** Preset currently being edited. Empty until initialized to the current device's preset. */
+    _activePresetId = '';
 
     /** Font-list filter: all | available | notExist. */
     _fontFilter = 'all';

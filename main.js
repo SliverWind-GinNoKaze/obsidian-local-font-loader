@@ -1135,14 +1135,20 @@ function stringMap(value) {
   }
   return result;
 }
-function relativePath(value) {
+function normalizeVaultRelativePath(value) {
   if (typeof value !== "string" || !value || hasControlCharacter(value) || value.includes(":"))
     return null;
-  const path = value.replace(/\\/g, "/");
+  const trimmed = value.trim();
+  if (!trimmed)
+    return null;
+  const path = trimmed.replace(/\\/g, "/");
   if (path.startsWith("/") || path.split("/").some((part) => part === ".."))
     return null;
   const normalized = path.split("/").filter((part) => part && part !== ".").join("/");
   return normalized || null;
+}
+function relativePath(value) {
+  return normalizeVaultRelativePath(value);
 }
 function fonts(value) {
   const source = isRecord(value) ? value : {};
@@ -2107,6 +2113,7 @@ function renderDeviceAndPresetSection(tab, containerEl) {
   tab._addEventListener(refreshBtn, "click", async () => {
     await tab.plugin.loadSettings();
     await tab.plugin.repairDeviceList();
+    await tab.plugin._registerCurrentDevice();
     await tab.plugin._ensureDevicePreset();
     await tab.plugin.applyFonts();
     tab.update();
@@ -2125,8 +2132,10 @@ function renderDeviceAndPresetSection(tab, containerEl) {
     tab._addEventListener(editBtn, "click", async () => {
       new TextInputModal(tab.plugin.app, t("editPresetName"), t("presetNamePlaceholder"), preset2.name, async (newName) => {
         if (newName !== preset2.name) {
-          await tab.plugin.renamePreset(preset2.id, newName);
-          tab.update();
+          const renamed = await tab.plugin.renamePreset(preset2.id, newName);
+          if (renamed) {
+            tab.update();
+          }
         }
       }).open();
     });
@@ -2135,9 +2144,12 @@ function renderDeviceAndPresetSection(tab, containerEl) {
     import_obsidian2.setIcon(copyBtn, "copy");
     tab._addEventListener(copyBtn, "click", async () => {
       const copyName = `${preset2.name}${t("copySuffix")}`;
-      await tab.plugin.copyPresetForDevice(preset2.id, copyName);
-      new import_obsidian2.Notice(`✓ ${t("presetCopied")}: ${copyName}`, 2000);
-      tab.update();
+      const created = await tab.plugin.copyPresetForDevice(preset2.id, copyName);
+      if (created) {
+        tab._activePresetId = created.id;
+        new import_obsidian2.Notice(`✓ ${t("presetCopied")}: ${created.name}`, 2000);
+        tab.update();
+      }
     });
     if (preset2.id !== "default-preset") {
       const deleteBtn = presetActions.createEl("button", { cls: "clickable-icon" });
@@ -2167,39 +2179,28 @@ function renderDeviceAndPresetSection(tab, containerEl) {
       e.preventDefault();
       devicesContainer.classList.add("drag-over");
     });
-    tab._addEventListener(devicesContainer, "dragleave", () => {
-      devicesContainer.classList.remove("drag-over");
+    tab._addEventListener(devicesContainer, "dragleave", (e) => {
+      if (!devicesContainer.contains(e.relatedTarget)) {
+        devicesContainer.classList.remove("drag-over");
+      }
     });
     tab._addEventListener(devicesContainer, "drop", async (e) => {
       e.preventDefault();
       devicesContainer.classList.remove("drag-over");
       if (tab.plugin.settings.deviceTypeModeEnabled)
         return;
-      const deviceId = e.dataTransfer?.getData("text/plain") ?? "";
+      const deviceId = (e.dataTransfer?.getData("text/plain") ?? "").trim();
       const targetPresetId = devicesContainer.dataset.presetId ?? "";
+      if (!deviceId || !targetPresetId)
+        return;
+      if (!tab.plugin._getKnownDeviceIds().includes(deviceId))
+        return;
+      if (!tab.plugin.settings.presets.some((p) => p.id === targetPresetId))
+        return;
       await tab.plugin.assignDeviceToPreset(deviceId, targetPresetId);
       tab.update();
     });
-    let devicesToShow = [];
-    if (tab.plugin.settings.deviceTypeModeEnabled) {
-      devicesToShow = Object.keys(tab.plugin.settings.deviceNameMap || {}).filter((id) => tab.plugin._getPresetForDevice(id)?.id === preset2.id);
-    } else if (preset2.id === "default-preset") {
-      const allDeviceIds = new Set;
-      if (tab.plugin.settings.deviceNameMap) {
-        Object.keys(tab.plugin.settings.deviceNameMap).forEach((id) => {
-          allDeviceIds.add(id);
-        });
-      }
-      const assignedDevices = new Set;
-      tab.plugin.settings.presets.forEach((p) => {
-        if (p.id !== "default-preset") {
-          p.targetDevices.forEach((id) => assignedDevices.add(id));
-        }
-      });
-      devicesToShow = Array.from(allDeviceIds).filter((id) => !assignedDevices.has(id));
-    } else {
-      devicesToShow = preset2.targetDevices;
-    }
+    const devicesToShow = tab.plugin._getKnownDeviceIds().filter((id) => tab.plugin._getPresetForDevice(id)?.id === preset2.id);
     if (devicesToShow.length === 0) {
       devicesContainer.createEl("p", {
         text: t(tab.plugin.settings.deviceTypeModeEnabled ? "deviceTableEmpty" : "dragDeviceHere"),
@@ -2353,7 +2354,7 @@ function renderDeviceAndPresetSection(tab, containerEl) {
           import_obsidian2.setIcon(moveBtn, "move");
           tab._addEventListener(moveBtn, "click", (e) => {
             e.stopPropagation();
-            const currentPreset = tab.plugin.settings.presets.find((p) => p.targetDevices.includes(deviceId));
+            const currentPreset = tab.plugin._getPresetForDevice(deviceId);
             const menu = new import_obsidian2.Menu;
             tab.plugin.settings.presets.forEach((preset3) => {
               menu.addItem((item) => item.setTitle(preset3.id === "default-preset" ? `${preset3.name} (${t("global")})` : preset3.name).setChecked(preset3.id === (currentPreset?.id || "default-preset")).onClick(() => {
@@ -2427,9 +2428,12 @@ function renderDeviceAndPresetSection(tab, containerEl) {
         return;
       }
       const copyName = `${devicePreset2.name}${t("copySuffix")}`;
-      await tab.plugin.copyPresetForDevice(devicePreset2.id, copyName);
-      new import_obsidian2.Notice(`✓ ${t("presetCopied")}: ${copyName}`, 2000);
-      tab.update();
+      const created = await tab.plugin.copyPresetForDevice(devicePreset2.id, copyName);
+      if (created) {
+        tab._activePresetId = created.id;
+        new import_obsidian2.Notice(`✓ ${t("presetCopied")}: ${created.name}`, 2000);
+        tab.update();
+      }
     });
   });
 }
@@ -2440,6 +2444,21 @@ var import_obsidian5 = require("obsidian");
 // src/ui/settings/folder-input.ts
 var import_obsidian3 = require("obsidian");
 var import_obsidian4 = require("obsidian");
+function listSelectableVaultFolders(app) {
+  return app.vault.getAllLoadedFiles().filter((file) => {
+    if (!(file instanceof import_obsidian4.TFolder))
+      return false;
+    if (typeof file.isRoot === "function" && file.isRoot())
+      return false;
+    const path = (file.path || "").replace(/\\/g, "/").trim();
+    if (!path || path === "/" || path === ".")
+      return false;
+    if (path.split("/").some((segment) => segment.startsWith(".")))
+      return false;
+    return true;
+  }).sort((a, b) => a.path.localeCompare(b.path));
+}
+
 class FolderInputSuggest extends import_obsidian3.AbstractInputSuggest {
   onPick;
   constructor(app, textInputEl, onPick) {
@@ -2459,7 +2478,7 @@ class FolderInputSuggest extends import_obsidian3.AbstractInputSuggest {
     this.close();
   }
   vaultFolders() {
-    return this.app.vault.getAllLoadedFiles().filter((file) => file instanceof import_obsidian4.TFolder).sort((a, b) => a.path.localeCompare(b.path));
+    return listSelectableVaultFolders(this.app);
   }
 }
 
@@ -2471,7 +2490,7 @@ class FolderPickerModal extends import_obsidian3.FuzzySuggestModal {
     this.setPlaceholder(t("selectFolder"));
   }
   getItems() {
-    return this.app.vault.getAllLoadedFiles().filter((file) => file instanceof import_obsidian4.TFolder).sort((a, b) => a.path.localeCompare(b.path));
+    return listSelectableVaultFolders(this.app);
   }
   getItemText(folder) {
     return folder.path;
@@ -2506,17 +2525,35 @@ function addFolderPathInput(setting, app, initialValue, onChange, placeholder = 
 function renderDirectoryAndApplicationSection(tab, containerEl) {
   containerEl.createEl("h3", { text: t("headerDirectoryConfig") });
   const sourceDirSetting = new import_obsidian5.Setting(containerEl).setName(t("fontSourceDir")).setDesc(t("fontSourceDirDesc"));
+  let pendingSourceDir = tab.plugin.settings.fontSourceDir;
   addFolderPathInput(sourceDirSetting, tab.app, tab.plugin.settings.fontSourceDir, (value) => {
-    tab.plugin.settings.fontSourceDir = value;
+    pendingSourceDir = value;
+    const normalized = normalizeVaultRelativePath(value);
+    if (!normalized)
+      return;
+    if (tab.plugin.settings.fontSourceDir === normalized)
+      return;
+    tab.plugin.settings.fontSourceDir = normalized;
     tab.plugin.saveSettings().catch((error) => {
       tab.plugin._logError("[Local Font Loader] Failed to save the font source directory:", error);
       new import_obsidian5.Notice(t("deleteError"));
     });
   }, "Local-Fonts");
   sourceDirSetting.addButton((btn) => btn.setButtonText(t("scanFonts")).onClick(async () => {
-    await tab.plugin.scanFonts();
-    new import_obsidian5.Notice("✓ Font list updated");
-    tab.update();
+    const normalized = normalizeVaultRelativePath(pendingSourceDir);
+    if (!normalized) {
+      new import_obsidian5.Notice(`${t("fontSourceDir")}: ${t("fontSourceDirDesc")}`, 4000);
+      return;
+    }
+    if (tab.plugin.settings.fontSourceDir !== normalized) {
+      tab.plugin.settings.fontSourceDir = normalized;
+      await tab.plugin.saveSettings();
+    }
+    const scanned = await tab.plugin.scanFonts();
+    if (scanned) {
+      new import_obsidian5.Notice("✓ Font list updated");
+      tab.update();
+    }
   }));
   new import_obsidian5.Setting(containerEl).setName(t("autoLoad")).setDesc(t("autoLoadDesc")).addToggle((toggle) => toggle.setValue(tab.plugin.settings.autoLoadOnStartup).onChange(async (value) => {
     tab.plugin.settings.autoLoadOnStartup = value;
@@ -2524,8 +2561,8 @@ function renderDirectoryAndApplicationSection(tab, containerEl) {
   }));
   containerEl.createEl("h3", { text: t("headerFontApplication") });
   const currentDevicePreset = tab.plugin._getDevicePreset();
-  if (!tab._activePresetId) {
-    tab._activePresetId = currentDevicePreset ? currentDevicePreset.id : "default-preset";
+  if (!tab._activePresetId || !tab.plugin.settings.presets.some((p) => p.id === tab._activePresetId)) {
+    tab._activePresetId = currentDevicePreset?.id ?? tab.plugin.settings.presets[0]?.id ?? "default-preset";
   }
   new import_obsidian5.Setting(containerEl).setName(t("selectPresetToEdit")).setDesc(t("selectPresetToEditDesc")).addDropdown((dropdown) => {
     tab.plugin.settings.presets.forEach((preset2) => {
@@ -2790,9 +2827,15 @@ function renderFontStatusSection(tab, containerEl) {
   rescanBtn.createSpan({ text: t("rescanFonts") || "重新扫描" });
   tab._addEventListener(rescanBtn, "click", async () => {
     rescanBtn.disabled = true;
-    await tab.plugin.scanFonts();
-    new import_obsidian6.Notice(t("fontsRescanned") || "✓ 字体已重新扫描");
-    tab.update();
+    try {
+      const scanned = await tab.plugin.scanFonts();
+      if (scanned) {
+        new import_obsidian6.Notice(t("fontsRescanned") || "✓ 字体已重新扫描");
+        tab.update();
+      }
+    } finally {
+      rescanBtn.disabled = false;
+    }
   });
   const fontListEl = containerEl.createDiv({ cls: "lfl-font-list" });
   filterButtonElements.forEach(({ btn, filter }) => {
@@ -2879,7 +2922,7 @@ class FontManagerSettingTab extends import_obsidian8.PluginSettingTab {
   _renderToken = {};
   _isVisible = false;
   _settingsChangedHandler;
-  _activePresetId = "default-preset";
+  _activePresetId = "";
   _fontFilter = "all";
   _newPresetNameInput = null;
   constructor(app, plugin) {
@@ -7756,32 +7799,7 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
         this.settings.deviceAliases = {};
       }
       await this.repairDeviceList();
-      const activeDeviceId = this.currentDeviceId;
-      const deviceInfo = { ...this._detectDeviceInfo(), type: detectDeviceType(import_obsidian9.Platform) };
-      const previousMeta = this.settings.deviceMeta[activeDeviceId];
-      const legacyShape = previousMeta ? Object.keys(previousMeta).some((key) => !RECORDED_META_KEYS.includes(key)) : false;
-      const metaChanged = !previousMeta || previousMeta.platform !== deviceInfo.platform || previousMeta.os !== deviceInfo.os || previousMeta.model !== deviceInfo.model || previousMeta.hostname !== deviceInfo.hostname || previousMeta.type !== deviceInfo.type || legacyShape;
-      const seenAt = new Date().toISOString();
-      const lastSeenTime = previousMeta && previousMeta.lastSeen ? Date.parse(previousMeta.lastSeen) : Number.NaN;
-      const seenStale = Number.isNaN(lastSeenTime) || Date.now() - lastSeenTime > SEEN_REFRESH_MS;
-      const lifetime = {
-        firstSeen: previousMeta && previousMeta.firstSeen || seenAt,
-        lastSeen: seenStale ? seenAt : previousMeta.lastSeen
-      };
-      const isKnownDevice = Boolean(this.settings.deviceNameMap[activeDeviceId]);
-      const storedName = this.settings.deviceNameMap[activeDeviceId];
-      const generatedNameOutdated = isKnownDevice && this._isGeneratedDeviceName(storedName, previousMeta) && storedName !== this._getDefaultDeviceName(deviceInfo);
-      if (!isKnownDevice) {
-        this.settings.deviceMeta[activeDeviceId] = { ...deviceInfo, ...lifetime };
-        this.settings.deviceNameMap[activeDeviceId] = this._getDefaultDeviceName(deviceInfo);
-        await this._persistStartupState();
-      } else if (metaChanged || generatedNameOutdated || seenStale) {
-        this.settings.deviceMeta[activeDeviceId] = { ...deviceInfo, ...lifetime };
-        if (generatedNameOutdated) {
-          this.settings.deviceNameMap[activeDeviceId] = this._getDefaultDeviceName(deviceInfo);
-        }
-        await this._persistStartupState();
-      }
+      await this._registerCurrentDevice();
       await this._ensureDevicePreset();
     } catch (error) {
       this._logError("[Local Font Loader] Failed during initialization:", error);
@@ -7974,12 +7992,82 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
     this.settings.presets.push(newPreset);
     await this.saveSettings();
   }
-  async renamePreset(presetId, newName) {
-    const preset2 = this.settings.presets.find((p) => p.id === presetId);
-    if (preset2) {
-      preset2.name = newName;
-      await this.saveSettings();
+  async _registerCurrentDevice() {
+    if (!this.currentDeviceId)
+      return;
+    if (!this.settings.deviceNameMap)
+      this.settings.deviceNameMap = {};
+    if (!this.settings.deviceMeta)
+      this.settings.deviceMeta = {};
+    if (!this.settings.deviceAliases)
+      this.settings.deviceAliases = {};
+    const activeDeviceId = this.currentDeviceId;
+    const deviceInfo = { ...this._detectDeviceInfo(), type: detectDeviceType(import_obsidian9.Platform) };
+    const previousMeta = this.settings.deviceMeta[activeDeviceId];
+    const legacyShape = previousMeta ? Object.keys(previousMeta).some((key) => !RECORDED_META_KEYS.includes(key)) : false;
+    const metaChanged = !previousMeta || previousMeta.platform !== deviceInfo.platform || previousMeta.os !== deviceInfo.os || previousMeta.model !== deviceInfo.model || previousMeta.hostname !== deviceInfo.hostname || previousMeta.type !== deviceInfo.type || legacyShape;
+    const seenAt = new Date().toISOString();
+    const lastSeenTime = previousMeta && previousMeta.lastSeen ? Date.parse(previousMeta.lastSeen) : Number.NaN;
+    const seenStale = Number.isNaN(lastSeenTime) || Date.now() - lastSeenTime > SEEN_REFRESH_MS;
+    const lifetime = {
+      firstSeen: previousMeta && previousMeta.firstSeen || seenAt,
+      lastSeen: seenStale ? seenAt : previousMeta.lastSeen
+    };
+    const isKnownDevice = Boolean(this.settings.deviceNameMap[activeDeviceId]);
+    const storedName = this.settings.deviceNameMap[activeDeviceId];
+    const generatedNameOutdated = isKnownDevice && this._isGeneratedDeviceName(storedName, previousMeta) && storedName !== this._getDefaultDeviceName(deviceInfo);
+    if (!isKnownDevice) {
+      this.settings.deviceMeta[activeDeviceId] = { ...deviceInfo, ...lifetime };
+      this.settings.deviceNameMap[activeDeviceId] = this._getDefaultDeviceName(deviceInfo);
+      await this._persistStartupState();
+    } else if (metaChanged || generatedNameOutdated || seenStale) {
+      this.settings.deviceMeta[activeDeviceId] = { ...deviceInfo, ...lifetime };
+      if (generatedNameOutdated) {
+        this.settings.deviceNameMap[activeDeviceId] = this._getDefaultDeviceName(deviceInfo);
+      }
+      await this._persistStartupState();
     }
+  }
+  _getKnownDeviceIds() {
+    const ids = new Set;
+    if (this.currentDeviceId)
+      ids.add(this.currentDeviceId);
+    for (const id of Object.keys(this.settings.deviceNameMap || {}))
+      ids.add(id);
+    for (const id of Object.keys(this.settings.deviceMeta || {}))
+      ids.add(id);
+    for (const preset2 of this.settings.presets || []) {
+      for (const id of preset2.targetDevices || [])
+        ids.add(id);
+    }
+    return Array.from(ids);
+  }
+  _makeUniquePresetName(baseName) {
+    const trimmed = baseName.trim() || "Preset";
+    const existing = new Set(this.settings.presets.map((p) => p.name));
+    if (!existing.has(trimmed))
+      return trimmed;
+    let suffix = 2;
+    while (existing.has(`${trimmed} ${suffix}`))
+      suffix++;
+    return `${trimmed} ${suffix}`;
+  }
+  async renamePreset(presetId, newName) {
+    const trimmed = newName.trim();
+    if (!trimmed)
+      return false;
+    const preset2 = this.settings.presets.find((p) => p.id === presetId);
+    if (!preset2)
+      return false;
+    if (preset2.name === trimmed)
+      return false;
+    if (this.settings.presets.some((p) => p.id !== presetId && p.name === trimmed)) {
+      new import_obsidian9.Notice(t("presetNameExists"), 3000);
+      return false;
+    }
+    preset2.name = trimmed;
+    await this.saveSettings();
+    return true;
   }
   async deletePreset(presetId) {
     if (presetId === "default-preset") {
@@ -7989,8 +8077,20 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
     const preset2 = this.settings.presets.find((p) => p.id === presetId);
     if (!preset2)
       return;
+    const wasActive = this._getDevicePreset()?.id === presetId;
     this.settings.presets = this.settings.presets.filter((p) => p.id !== presetId);
+    for (const type of DEVICE_TYPES) {
+      if (this.settings.deviceTypePresets?.[type] === presetId) {
+        delete this.settings.deviceTypePresets[type];
+      }
+    }
+    if (this.settings.mobileDevicePreset === presetId) {
+      delete this.settings.mobileDevicePreset;
+    }
     await this.saveSettings();
+    if (wasActive) {
+      await this.applyFonts();
+    }
   }
   async assignDeviceToPreset(deviceId, targetPresetId) {
     const type = this.getDeviceType(deviceId);
@@ -8007,14 +8107,16 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
     const sourcePreset = this.settings.presets.find((p) => p.id === sourcePresetId);
     if (!sourcePreset)
       return;
+    const uniqueName = this._makeUniquePresetName(newPresetName || sourcePreset.name);
     const newPreset = {
       ...structuredClone(sourcePreset),
       id: this._generateUUID(),
-      name: newPresetName,
+      name: uniqueName,
       targetDevices: this.settings.deviceTypeModeEnabled ? [] : [this.currentDeviceId]
     };
     this.settings.presets.push(newPreset);
     await this.assignDeviceToPreset(this.currentDeviceId, newPreset.id);
+    return newPreset;
   }
   _generateUUID() {
     return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function(c) {
@@ -8024,6 +8126,8 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
     });
   }
   async removeDeviceFromPresets(deviceId) {
+    if (!deviceId || deviceId === this.currentDeviceId)
+      return;
     delete this.settings.deviceTypeOverrides?.[deviceId];
     this.settings.presets.forEach((preset2) => {
       preset2.targetDevices = preset2.targetDevices.filter((id) => id !== deviceId);
@@ -8062,11 +8166,23 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
       if (this.settings.deviceMeta) {
         delete this.settings.deviceMeta[id];
       }
+      if (this.settings.deviceTypeOverrides) {
+        delete this.settings.deviceTypeOverrides[id];
+      }
     });
     let orphanCount = 0;
     Object.keys(this.settings.deviceMeta || {}).forEach((id) => {
       if (!nameMap[id]) {
         delete this.settings.deviceMeta[id];
+        if (this.settings.deviceTypeOverrides) {
+          delete this.settings.deviceTypeOverrides[id];
+        }
+        orphanCount++;
+      }
+    });
+    Object.keys(this.settings.deviceTypeOverrides || {}).forEach((id) => {
+      if (!nameMap[id] && id !== this.currentDeviceId) {
+        delete this.settings.deviceTypeOverrides[id];
         orphanCount++;
       }
     });
@@ -8483,12 +8599,22 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
     }
   }
   async importFontsFromFiles(files) {
+    const sourceDir = normalizeVaultRelativePath(this.settings.fontSourceDir);
+    if (!sourceDir) {
+      this._logError("[Local Font Loader] Refusing to import into invalid fontSourceDir:", this.settings.fontSourceDir);
+      return 0;
+    }
     let imported = 0;
     for (const file of files) {
       try {
+        const fileName = (file.name || "").trim();
+        if (!fileName || /[\\/:]/.test(fileName) || fileName === "." || fileName === "..") {
+          this._logError(`[Local Font Loader] Refusing unsafe font filename: ${file.name}`);
+          continue;
+        }
         const arrayBuffer = await file.arrayBuffer();
-        const targetDir = `${this.settings.fontSourceDir}/Imported`;
-        const targetPath = `${targetDir}/${file.name}`;
+        const targetDir = `${sourceDir}/Imported`;
+        const targetPath = `${targetDir}/${fileName}`;
         await this._ensureFolder(targetDir);
         await this.app.vault.adapter.writeBinary(targetPath, arrayBuffer);
         imported++;
@@ -8500,15 +8626,25 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
   }
   async scanFonts(persist = true) {
     if (this._isScanning) {
-      return;
+      return false;
     }
     this._isScanning = true;
     try {
       const settings = this.settings;
-      const sourceDir = settings.fontSourceDir;
+      const sourceDir = normalizeVaultRelativePath(settings.fontSourceDir);
+      if (!sourceDir) {
+        this._logError("[Local Font Loader] Refusing to scan invalid or vault-root fontSourceDir:", settings.fontSourceDir);
+        return false;
+      }
       await this._ensureFolder(sourceDir);
       const dirList = await this.app.vault.adapter.list(sourceDir);
-      const fontDirs = dirList.folders;
+      const sourcePrefix = `${sourceDir}/`;
+      const fontDirs = (dirList.folders || []).map((folder) => normalizeVaultRelativePath(folder)).filter((folder) => {
+        if (!folder || !folder.startsWith(sourcePrefix))
+          return false;
+        const relative = folder.slice(sourcePrefix.length);
+        return !relative.split("/").some((segment) => segment.startsWith("."));
+      });
       const previousFonts = settings.availableFonts;
       const families = [];
       const fontMap = new Map;
@@ -8610,7 +8746,7 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
           }
         } catch (error) {
           this._logError(`[Local Font Loader] Failed to process font family: ${fontDir}`, error);
-          return;
+          return false;
         }
       }
       for (const prevFont of previousFonts) {
@@ -8629,15 +8765,17 @@ class LocalFontLoaderPlugin extends import_obsidian9.Plugin {
           fontMap.set(prevFont.name, cleanFont);
         }
       }
-      if (this.settings !== settings || settings.fontSourceDir !== sourceDir)
-        return;
+      if (this.settings !== settings || normalizeVaultRelativePath(settings.fontSourceDir) !== sourceDir)
+        return false;
       settings.availableFonts = Array.from(fontMap.values());
       settings.fontFamilies = families;
       if (persist || this._settingsFilePresent)
         await this.saveSettings();
       await this._refreshFontExistence();
+      return true;
     } catch (error) {
       this._logError("[Local Font Loader] Font scan failed:", error);
+      return false;
     } finally {
       this._isScanning = false;
     }
@@ -9518,6 +9656,7 @@ ${css}
       await this.loadSettings();
       try {
         await this.repairDeviceList();
+        await this._registerCurrentDevice();
         await this._ensureDevicePreset();
       } catch (error) {
         this._logError("[Local Font Loader] Device-list repair failed:", error);

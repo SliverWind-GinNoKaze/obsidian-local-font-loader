@@ -6,6 +6,30 @@
   everything below it is the developer record and never reaches the release.
 -->
 
+## [1.8.1] - 2026-12-30
+
+修复设备管理与预设切换、删除、同步中的多项异常，并拦截无效或库根目录路径，防止触发全库扫描。同时更新仓库链接、固定 CI 构建版本并升级存在漏洞的开发依赖。
+
+### 修复
+
+- **设备管理与预设**：
+  - 删除预设时同步清理 `deviceTypePresets` 与 `mobileDevicePreset` 中的残留引用，若删除的是当前设备生效预设则立即重新应用字体。
+  - 修正设置页默认编辑预设初始化与同步删除后的回退逻辑，避免始终停留在 `Default` 或导致字体配置区空白。
+  - 两种模式统一按设备实际生效预设归类并汇总全部已知设备，避免同步冲突导致设备重复或归类不一致。
+  - 在配置同步重载与手动刷新设备列表后重新注册当前设备，防止本机记录丢失；保护当前设备不被移除，清理未绑定设备时一并清理孤立的 `deviceTypeOverrides`。
+  - 重命名预设拒绝空名与重名，复制预设自动生成不重复名称并切换编辑焦点；拖拽分配前校验有效设备与目标预设。
+- **全盘 / 全库扫描防护**：
+  - 导出 `normalizeVaultRelativePath()`，在目录输入框、目录选择器、`scanFonts()` 与 `importFontsFromFiles()` 全面拦截空路径、库根目录、隐藏目录与越界路径，杜绝全库或全盘扫描。
+- **仓库链接、构建与依赖**：
+  - 将 `README.md`、`package.json`、发布工作流与脚本中的仓库地址统一更新为 `SliverWind-GinNoKaze/obsidian-local-font-loader`。
+  - 固定 Bun 版本为 `1.3.12`，避免 CI 构建产物与源码不一致。
+  - 升级 `cross-spawn` 与 `minimatch` 至无漏洞版本。
+
+### 验证
+
+- 新增设备预设生命周期与扫描路径防护回归测试，共 64 项测试全部通过。
+- `bun install --frozen-lockfile`、`bun run check`、`bun run check:legacy`、`bun audit`、`bun run build` 均通过。
+
 ## [1.8.0] - 2026-12-17
 
 重新扫描字体时，原有列表会一直保留到扫描完成。如果字体子目录读取失败，插件会保留上次的列表。扫描途中切换字体目录后，旧目录的扫描结果也不会覆盖新配置。

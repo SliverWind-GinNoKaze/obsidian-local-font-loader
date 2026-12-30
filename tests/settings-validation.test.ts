@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { DEFAULT_SETTINGS } from '../src/constants';
-import { isRecord, normalizeSettings, parseFontFamilyMetadata } from '../src/settings-validation';
+import { isRecord, normalizeSettings, normalizeVaultRelativePath, parseFontFamilyMetadata } from '../src/settings-validation';
 
 describe('persisted settings validation', () => {
     test('invalid and empty input creates independent defaults without mutating the shared defaults', () => {
@@ -86,6 +86,14 @@ describe('persisted settings validation', () => {
             expect(normalizeSettings({ fontSourceDir: `Fonts${character}/Local` }).fontSourceDir).toBe(DEFAULT_SETTINGS.fontSourceDir);
             expect(parseFontFamilyMetadata({ variants: { regular: `Math${character}.otf` } })).toBeNull();
         }
+    });
+
+    test('normalizeVaultRelativePath rejects empty, root and escaping paths while normalizing valid subfolders', () => {
+        for (const bad of ['', '   ', '/', '.', './', '..', '../Fonts', '/etc', 'C:\\Windows', 'Fonts/../escape']) {
+            expect(normalizeVaultRelativePath(bad)).toBeNull();
+        }
+        expect(normalizeVaultRelativePath('Local-Fonts/')).toBe('Local-Fonts');
+        expect(normalizeVaultRelativePath('./Fonts\\Sub/')).toBe('Fonts/Sub');
     });
 });
 

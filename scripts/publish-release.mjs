@@ -2,7 +2,7 @@
  * Publishes the current version as a GitHub release.
  *
  * The release has to live in the repository the community directory names for this plugin —
- * `lmce72/obsidian-local-font-loader` — because that is where Obsidian's installer looks for
+ * `SliverWind-GinNoKaze/obsidian-local-font-loader` — because that is where Obsidian's installer looks for
  * `manifest.json`, `main.js` and `styles.css`, and it reads them from that repository's **latest
  * release**, not from a branch. Publishing anywhere else (the `-release` repository this script
  * used to write to, for instance) leaves the new version unreachable, and Obsidian reports the
@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** The repository the community directory points at, so the one the installer reads. */
-const RELEASE_REPO = 'lmce72/obsidian-local-font-loader';
+const RELEASE_REPO = 'SliverWind-GinNoKaze/obsidian-local-font-loader';
 
 /** What the installer downloads. LICENSE and README travel with the source, not the release. */
 const ARTIFACTS = ['main.js', 'manifest.json', 'styles.css'];

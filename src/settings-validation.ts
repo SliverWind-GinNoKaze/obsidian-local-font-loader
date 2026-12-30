@@ -45,13 +45,19 @@ function stringMap(value: unknown): Record<string, string> {
     return result;
 }
 
-/** 限定为库内相对路径；Reject absolute paths and parent traversal. */
-function relativePath(value: unknown): string | null {
+/** 限定为库内相对路径；Reject empty, vault-root, absolute paths and parent traversal. */
+export function normalizeVaultRelativePath(value: unknown): string | null {
     if (typeof value !== 'string' || !value || hasControlCharacter(value) || value.includes(':')) return null;
-    const path = value.replace(/\\/g, '/');
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const path = trimmed.replace(/\\/g, '/');
     if (path.startsWith('/') || path.split('/').some(part => part === '..')) return null;
     const normalized = path.split('/').filter(part => part && part !== '.').join('/');
     return normalized || null;
+}
+
+function relativePath(value: unknown): string | null {
+    return normalizeVaultRelativePath(value);
 }
 
 function fonts(value: unknown): PresetFonts {

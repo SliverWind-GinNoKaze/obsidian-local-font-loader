@@ -389,6 +389,80 @@ describe('device preset plugin flow', () => {
         expect(Object.keys(plugin.settings.deviceMeta)).toEqual(['old', 'fresh']);
         expect(saved).toBe(true);
     });
+
+    test('deletePreset cleans type bindings and re-applies fonts only when the active preset is deleted', async () => {
+        const { plugin } = await fixture();
+        plugin.settings = structuredClone(DEFAULT_SETTINGS);
+        plugin.currentDeviceId = 'dev-1';
+        plugin.settings.deviceTypeModeEnabled = true;
+        const custom = { ...structuredClone(plugin.settings.presets[0]), id: 'custom-1', name: 'Custom 1', targetDevices: [] };
+        const other = { ...structuredClone(plugin.settings.presets[0]), id: 'custom-2', name: 'Custom 2', targetDevices: [] };
+        plugin.settings.presets.push(custom, other);
+        plugin.settings.deviceTypePresets.computer = 'custom-1';
+        plugin.settings.mobileDevicePreset = 'custom-1';
+        let applies = 0;
+        plugin.saveSettings = async () => {};
+        plugin.applyFonts = async () => { applies++; };
+
+        await plugin.deletePreset('custom-2');
+        expect(applies).toBe(0);
+        expect(plugin.settings.deviceTypePresets.computer).toBe('custom-1');
+
+        await plugin.deletePreset('custom-1');
+        expect(applies).toBe(1);
+        expect(plugin.settings.deviceTypePresets.computer).toBeUndefined();
+        expect(plugin.settings.mobileDevicePreset).toBeUndefined();
+    });
+
+    test('renamePreset rejects duplicates and copyPresetForDevice generates unique names', async () => {
+        const { plugin } = await fixture();
+        plugin.settings = structuredClone(DEFAULT_SETTINGS);
+        plugin.currentDeviceId = 'dev-1';
+        plugin.settings.presets.push({ ...structuredClone(plugin.settings.presets[0]), id: 'p2', name: 'Reading', targetDevices: [] });
+        plugin.saveSettings = async () => {};
+        plugin.applyFonts = async () => {};
+
+        expect(await plugin.renamePreset('p2', 'Default')).toBe(false);
+        expect(await plugin.renamePreset('p2', '   ')).toBe(false);
+        expect(await plugin.renamePreset('p2', '  Work  ')).toBe(true);
+        expect(plugin.settings.presets.find((p: { id: string }) => p.id === 'p2').name).toBe('Work');
+
+        const firstCopy = await plugin.copyPresetForDevice('default-preset', 'Default_Copy');
+        const secondCopy = await plugin.copyPresetForDevice('default-preset', 'Default_Copy');
+        expect(firstCopy.name).toBe('Default_Copy');
+        expect(secondCopy.name).toBe('Default_Copy 2');
+    });
+
+    test('removeDeviceFromPresets protects current device and pruneUnboundDevices cleans overrides', async () => {
+        const { plugin } = await fixture();
+        plugin.settings = structuredClone(DEFAULT_SETTINGS);
+        plugin.currentDeviceId = 'current';
+        plugin.settings.deviceNameMap = { current: 'Me', stale: 'Old' };
+        plugin.settings.deviceMeta = {
+            current: { platform: 'desktop', os: 'linux', model: '', hostname: 'me' },
+            stale: { platform: 'mobile', os: 'android', model: 'X', hostname: '' },
+        };
+        plugin.settings.deviceTypeOverrides = { current: 'computer', stale: 'tablet', orphan: 'phone' };
+        plugin.saveSettings = async () => {};
+
+        await plugin.removeDeviceFromPresets('current');
+        expect(plugin.settings.deviceNameMap.current).toBe('Me');
+
+        const pruned = await plugin.pruneUnboundDevices();
+        expect(pruned).toBe(2);
+        expect(plugin.settings.deviceNameMap).toEqual({ current: 'Me' });
+        expect(plugin.settings.deviceTypeOverrides).toEqual({ current: 'computer' });
+    });
+
+    test('known device ids union all maps without duplicates', async () => {
+        const { plugin } = await fixture();
+        plugin.settings = structuredClone(DEFAULT_SETTINGS);
+        plugin.currentDeviceId = 'cur';
+        plugin.settings.deviceNameMap = { cur: 'Cur', a: 'A' };
+        plugin.settings.deviceMeta = { b: { platform: 'desktop', os: 'linux', model: '', hostname: 'b' } };
+        plugin.settings.presets[0].targetDevices = ['c', 'a'];
+        expect(plugin._getKnownDeviceIds().sort()).toEqual(['a', 'b', 'c', 'cur']);
+    });
 });
 
 test('a failed family listing keeps the last complete catalog visible and unsaved', async () => {
@@ -430,7 +504,31 @@ test('changing the source during a scan discards the old directory results', asy
     };
     let saves = 0;
     plugin.saveSettings = async () => { saves++; };
-    await plugin.scanFonts();
+    expect(await plugin.scanFonts()).toBe(false);
     expect(plugin.settings.availableFonts).toEqual([font]);
     expect(saves).toBe(0);
+});
+
+test('scanFonts refuses empty, root or escaping source directories and skips hidden or outside folders', async () => {
+    const { plugin } = await fixture();
+    plugin.settings = structuredClone(DEFAULT_SETTINGS);
+    const listed: string[] = [];
+    let ensured = 0;
+    plugin._ensureFolder = async () => { ensured++; };
+    plugin.app.vault.adapter.list = async (path: string) => {
+        listed.push(path);
+        return { folders: ['Fonts/.git', 'Other/Outside', 'Fonts/Good'], files: [] };
+    };
+    plugin.saveSettings = async () => {};
+
+    for (const invalid of ['', '   ', '/', '.', './', '../..', '/etc', 'C:\\Windows']) {
+        plugin.settings.fontSourceDir = invalid;
+        expect(await plugin.scanFonts()).toBe(false);
+    }
+    expect(listed).toEqual([]);
+    expect(ensured).toBe(0);
+
+    plugin.settings.fontSourceDir = 'Fonts/';
+    expect(await plugin.scanFonts()).toBe(true);
+    expect(listed).toEqual(['Fonts', 'Fonts/Good']);
 });
